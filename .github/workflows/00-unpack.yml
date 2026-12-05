@@ -1,0 +1,48 @@
+name: 解包合并版
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 解压覆盖并清理旧文件
+        run: |
+          set -e
+          python3 - <<'PY'
+          import zipfile, os, pathlib, shutil
+          z = zipfile.ZipFile('v2-merged.zip')
+          for info in z.infolist():
+              if info.is_dir():
+                  continue
+              name = info.filename
+              if name.startswith('.github/'):
+                  continue
+              tgt = pathlib.Path(name)
+              tgt.parent.mkdir(parents=True, exist_ok=True)
+              with z.open(info) as s, open(tgt, 'wb') as d:
+                  shutil.copyfileobj(s, d)
+          keep = {i.filename for i in z.infolist() if not i.is_dir()}
+          keep.add('v2-merged.zip')
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', '.github')]
+              for f in files:
+                  p = os.path.relpath(os.path.join(root, f), '.')
+                  if p not in keep:
+                      os.remove(p)
+                      print('removed', p)
+          print('extract ok')
+          PY
+      - name: 提交替换结果
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f v2-merged.zip
+          git add -A -- ':!.github'
+          git commit -m "替换为板块量价雷达 V2 合并版（源码+数据+公开标的）" || echo "no changes"
+          git push origin HEAD:main
