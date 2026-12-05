@@ -1,2 +1,4 @@
-# Live fetch only; build and offline tests use Python standard library.
+# 固定兼容版本：AKShare 1.20.74 要求 Python >= 3.11.5；pandas 3.1.2 与之配套
 akshare==1.20.74
+pandas==3.1.2
+requests>=2.31

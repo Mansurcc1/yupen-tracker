@@ -1,75 +1,819 @@
-"""Build only public assets; never reads portfolio.json or embeds local holdings."""
-from __future__ import annotations
+# -*- coding: utf-8 -*-
+"""
+板块量价雷达 V2 - 分析层（修复版）
 
-import argparse
+五维：趋势 30 / 量价 25 / 资金 15 / 广度 15 / 波动 15
+
+本版修复：
+- 缺失资金或广度不再补默认分（原 7.5 / 9.5 => 17 分 / 50%），总分直接不可用并给出原因。
+- 行级数据日期与状态；日期不一致或陈旧禁入综合评级。
+- MA20 持续天数不含 19 日热身；持平有明确定义（±0.15%）；起点未知标 ≥N。
+- 中位数用 statistics.median（偶数取中间两数均值）。
+- ATR 用标准 True Range 公式，披露样本长度。
+- 缩量 + 继续暴跌不再断言「止跌」，改为「低位缩量待确认」。
+- 风险标签优先于多头持有；价格位置不叫估值；拥挤度注明只覆盖采集池。
+- 模板对名称做 HTML 转义，JSON 禁止 NaN，</script> 不会截断脚本。
+- 不读取任何 localStorage，不上传任何私人持仓。
+"""
+import datetime as dt
 import json
-import shutil
-from pathlib import Path
+import os
+import statistics
+import sys
 
-from core import ROOT, analyze, asset_id, load_assets, now_cn, write_json
-from fetch import load_cache
+import pandas as pd
+
+import market_calendar as cal
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "data")
+OUT = os.path.join(BASE, "index.html")
+HEALTH = os.path.join(BASE, "health.json")
+MIN_BARS = 120
+FLAT_BAND = 0.0015          # 收盘价与 MA20 差距在 ±0.15% 内视为「持平」
+PCT_WINDOW = 250
+RISK_LABELS = ("放量杀跌", "高位出货", "冲高回落", "缩量阴跌")
+GOOD_LABELS = ("低位启动", "量价齐升", "温和放量")
 
 
-def make_payload(assets, data_dir):
-    data_dir = Path(data_dir)
-    cache = load_cache(data_dir / "cache.json")
-    try:
-        status = json.loads((data_dir / "status.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        status = {}
-    result = {
-        "schema": 1, "built_at": now_cn().isoformat(timespec="seconds"),
-        "attempted_at": status.get("attempted_at"), "expected_date": status.get("expected_date"),
-        "calendar_basis": status.get("calendar_basis", "未获取"), "assets": [],
-    }
-    for asset in assets:
-        key = asset_id(asset)
-        entry = cache.get("entries", {}).get(key)
-        item = {**asset, "id": key, "quality": "missing", "error": None}
-        if entry:
-            try:
-                metrics = analyze(entry["raw"], entry["trend"], entry["basis"])
-                recent = status.get("items", {}).get(key, {"status": "cached"})
-                item.update(metrics)
-                item["quality"] = recent.get("status", "cached")
-                item["fetched_at"] = entry.get("fetched_at")
-                item["error"] = recent.get("error")
-                if status.get("expected_date") and metrics["date"] < status["expected_date"] and item["quality"] == "ok":
-                    item["quality"] = "stale"
-            except (KeyError, ValueError, TypeError, IndexError):
-                item["quality"] = "invalid"
-                item["error"] = "数据校验失败"
+# ---------------- 基础工具 ----------------
+def pct_rank(s, v):
+    s = pd.Series(s).dropna()
+    if len(s) == 0 or v is None or pd.isna(v):
+        return None
+    return float((s <= v).mean() * 100)
+
+
+def median(vals):
+    vals = [float(v) for v in vals if v is not None and not pd.isna(v)]
+    return statistics.median(vals) if vals else None
+
+
+def trend_state(close, ma):
+    if pd.isna(ma):
+        return None
+    band = abs(ma) * FLAT_BAND
+    if close > ma + band:
+        return "多头"
+    if close < ma - band:
+        return "空头"
+    return "持平"
+
+
+def states_series(close, ma20):
+    out = []
+    for c, m in zip(close.tolist(), ma20.tolist()):
+        out.append(trend_state(c, m))
+    return out
+
+
+# ---------------- 量价标签 ----------------
+def volume_label(a, a1, p, r1, r5, vr):
+    """a=5日均额分位, a1=单日分位, p=价格位置, r1/r5=涨跌幅, vr=量比。"""
+    boom = a >= 85 or (a1 >= 90 and vr >= 1.5)
+    rising = 55 <= a < 85
+    mild = 40 <= a < 55
+    shrink = a < 40
+    if boom and p <= 40 and r1 >= 2:
+        return "低位启动", 25
+    if (boom or rising) and r5 >= 2 and r1 > 0 and p < 85 and vr >= 1.15:
+        return "量价齐升", 25
+    if rising and r5 >= 0 and p < 60 and r1 > -1:
+        return "温和放量", 20
+    if boom and r1 <= -2.5 and r5 <= 0.5:
+        return "放量杀跌", 0
+    if (boom or rising) and r1 <= -2 and r5 > 0.5:
+        return "冲高回落", 5
+    if boom and p >= 70 and r5 < 3:
+        return "高位出货", 0
+    if shrink and r5 >= 2 and p >= 65:
+        return "无量虚涨", 6
+    if shrink and r5 <= -1.5:
+        # 缩量仍在快速下跌时不能说「止跌」：抛压是否枯竭未确认
+        if r5 <= -6 or r1 <= -3:
+            return "缩量阴跌", 8
+        if p <= 40:
+            return "低位缩量待确认", 12
+        return "缩量阴跌", 8
+    if shrink and r5 >= 1.5:
+        return "缩量反弹", 8
+    if boom:
+        return "量能异动", 12
+    if mild:
+        return "震荡", 10
+    return "震荡", 10
+
+
+# ---------------- 单板块分析 ----------------
+def analyze(df):
+    df = df.copy()
+    df["日期"] = pd.to_datetime(df["日期"], errors="coerce")
+    df = df.dropna(subset=["日期"]).sort_values("日期")
+    for c in ("收盘价", "最高价", "最低价", "成交额"):
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+    df = df.dropna(subset=["收盘价", "成交额"]).reset_index(drop=True)
+
+    info = {"bars": int(len(df)), "last_date": None, "dims": {}, "details": {}}
+    if len(df):
+        info["last_date"] = df["日期"].iloc[-1].strftime("%Y-%m-%d")
+    if len(df) < MIN_BARS:
+        info["status"] = "样本不足"
+        info["status_note"] = f"日线仅 {len(df)} 行，需≥{MIN_BARS} 行"
+        return info
+
+    close, amt = df["收盘价"], df["成交额"]
+    high, low = df["最高价"], df["最低价"]
+
+    # ---- 趋势：MA20 ----
+    ma20 = close.rolling(20).mean()
+    states = states_series(close, ma20)
+    st = states[-1]
+    if st is None:
+        info["status"] = "样本不足"
+        info["status_note"] = "MA20 未形成"
+        return info
+    days = 0
+    for s in reversed(states):
+        if s == st:
+            days += 1
         else:
-            item["error"] = status.get("items", {}).get(key, {}).get("error")
-        result["assets"].append(item)
-    return result
+            break
+    lower_bound = (days >= len(states) - 19)   # 起始点仍在热身的第 19 根之前
+    if st == "多头":
+        s_trend = 30 if days <= 5 else (26 if days <= 30 else 22)
+    elif st == "持平":
+        s_trend = 16
+    else:
+        s_trend = 0
+
+    # ---- 量能 ----
+    amt5 = amt.rolling(5).mean()
+    win5 = amt5.iloc[-PCT_WINDOW:]
+    a = pct_rank(win5, amt5.iloc[-1])
+    a1 = pct_rank(amt.iloc[-PCT_WINDOW:], amt.iloc[-1])
+    base = amt.iloc[-21:-1].mean()
+    vr = float(amt.iloc[-1] / base) if base and base > 0 else None
+
+    # ---- 位置（不是估值）----
+    w = close.iloc[-PCT_WINDOW:]
+    lo, hi = float(w.min()), float(w.max())
+    pos = float((close.iloc[-1] - lo) / (hi - lo) * 100) if hi > lo else 50.0
+
+    # ---- 波动：标准 ATR ----
+    prev = close.shift(1)
+    tr = pd.concat([(high - low), (high - prev).abs(), (low - prev).abs()], axis=1).max(axis=1)
+    atr = tr.rolling(20).mean()
+    atr_pct = atr / close * 100
+    atr_series = atr_pct.dropna()
+    atr_rank = pct_rank(atr_series.iloc[-PCT_WINDOW:], atr_pct.iloc[-1])
+
+    ret1 = float(close.iloc[-1] / close.iloc[-2] - 1) * 100
+    ret5 = float(close.iloc[-1] / close.iloc[-6] - 1) * 100 if len(close) > 6 else None
+
+    info["dims"] = {"trend": s_trend, "vol_price": None, "flow": None,
+                    "breadth": None, "volatility": None}
+    info["details"] = {
+        "trend_state": st, "trend_days": int(days), "trend_lower_bound": bool(lower_bound),
+        "ma20": round(float(ma20.iloc[-1]), 2),
+        "amt_pct": None if a is None else round(a), "amt_pct_1d": None if a1 is None else round(a1),
+        "vol_ratio": None if vr is None else round(vr, 2),
+        "pos": round(pos), "atr_rank": None if atr_rank is None else round(atr_rank),
+        "atr_pct": None if pd.isna(atr_pct.iloc[-1]) else round(float(atr_pct.iloc[-1]), 2),
+        "atr_sample": int(atr_series.iloc[-PCT_WINDOW:].shape[0]),
+        "atr_window": 20,
+        "ret1": round(ret1, 2), "ret5": None if ret5 is None else round(ret5, 2),
+    }
+    if atr_rank is not None:
+        info["dims"]["volatility"] = round(15 * (1 - atr_rank / 100), 1)
+    if a is not None:
+        label, vp = volume_label(a, a1 if a1 is not None else a, pos, ret1,
+                                 ret5 if ret5 is not None else 0.0, vr if vr else 1.0)
+        info["details"]["label"] = label
+        info["dims"]["vol_price"] = vp
+    info["status"] = "ok"
+    return info
 
 
-def build(out=ROOT / "site", data_dir=ROOT / "data"):
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    allowed = {"index.html", "app.js", "styles.css", "market-data.js", ".nojekyll"}
-    unexpected = [p.name for p in out.iterdir() if p.name not in allowed or not p.is_file() or p.is_symlink()]
-    if unexpected:
-        raise ValueError("发布目录含非白名单文件，请另选空目录，避免泄漏：" + ", ".join(unexpected))
-    payload = make_payload(load_assets(), data_dir)
-    # Allowlist publishing: no project root copy, no raw cache or config/private data.
-    for name in ("index.html", "app.js", "styles.css"):
-        shutil.copyfile(ROOT / "web" / name, out / name)
-    text = json.dumps(payload, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    (out / "market-data.js").write_text("window.MARKET_DATA = " + text + ";\n", encoding="utf-8")
-    (out / ".nojekyll").write_text("", encoding="utf-8")
-    write_json(ROOT / "data" / "build-status.json", {
-        "built_at": payload["built_at"], "valid_quotes": sum("close" in a for a in payload["assets"]),
-        "total": len(payload["assets"]), "output": str(out),
+# ---------------- 数据装载 ----------------
+def _read_histories():
+    sectors = {}
+    for fn in sorted(os.listdir(DATA)):
+        if not fn.endswith(".csv") or fn.startswith("_"):
+            continue
+        try:
+            d = pd.read_csv(os.path.join(DATA, fn))
+            if "日期" not in d.columns:
+                continue
+            sectors[fn[:-4]] = d
+        except Exception:  # noqa: BLE001
+            continue
+    return sectors
+
+
+def _read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def load_flow(analysis_date):
+    """返回 (flow_map, meta)。只有带日期且与分析日一致的资金流才算认证。"""
+    path = os.path.join(DATA, "_flow.csv")
+    meta = {"status": "missing", "date": None, "reason": "未找到 _flow.csv"}
+    if not os.path.exists(path):
+        return {}, meta
+    try:
+        f = pd.read_csv(path)
+    except Exception as e:  # noqa: BLE001
+        return {}, {"status": "unreadable", "date": None, "reason": str(e)[:80]}
+    if "板块" not in f.columns:
+        return {}, {"status": "invalid", "date": None, "reason": "缺少板块列"}
+    if "日期" not in f.columns:
+        return {}, {"status": "unverified", "date": None,
+                    "reason": "旧缓存无日期字段，未认证，不参与评分"}
+    f["日期"] = f["日期"].astype(str)
+    dates = sorted(f["日期"].unique())
+    if analysis_date not in dates:
+        return {}, {"status": "stale", "date": dates[-1] if dates else None,
+                    "reason": f"资金流日期 {dates[-1] if dates else '无'} 与分析日 {analysis_date} 不一致"}
+    today = f[f["日期"] == analysis_date]
+    if "取数时间" not in f.columns:
+        return {}, {"status": "unverified", "date": analysis_date,
+                    "reason": "缺少取数时间，未认证"}
+    got = {}
+    for _, r in today.iterrows():
+        got[str(r["板块"])] = {k: (None if pd.isna(r.get(k)) else float(r.get(k)))
+                               for k in ("net1", "net3", "net5", "net10")}
+    return got, {"status": "ok", "date": analysis_date, "rows": len(got),
+                 "fetched_at": str(today["取数时间"].iloc[0])}
+
+
+def load_breadth(analysis_date):
+    path = os.path.join(DATA, "_summary.csv")
+    meta = {"status": "missing", "date": None, "reason": "未找到 _summary.csv"}
+    if not os.path.exists(path):
+        return {}, meta
+    try:
+        s = pd.read_csv(path)
+    except Exception as e:  # noqa: BLE001
+        return {}, {"status": "unreadable", "date": None, "reason": str(e)[:80]}
+    if "日期" not in s.columns:
+        return {}, {"status": "invalid", "date": None, "reason": "快照缺少日期列"}
+    s["日期"] = s["日期"].astype(str)
+    last = s["日期"].max()
+    meta = {"status": "ok" if last == analysis_date else "stale", "date": last,
+            "inferred": True,
+            "reason": None if last == analysis_date else
+            f"快照日期 {last} 与分析日 {analysis_date} 不一致"}
+    got = {}
+    for _, r in s[s["日期"] == analysis_date].iterrows():
+        up = pd.to_numeric(r.get("上涨家数"), errors="coerce")
+        dn = pd.to_numeric(r.get("下跌家数"), errors="coerce")
+        if pd.isna(up) or pd.isna(dn) or (up + dn) <= 0:
+            continue
+        got[str(r["板块"])] = {"up": int(up), "down": int(dn),
+                               "breadth": round(float(up) / float(up + dn) * 100, 1)}
+    meta["rows"] = len(got)
+    return got, meta
+
+
+def build_pool(hist_names):
+    uni = _read_json(os.path.join(DATA, "_universe.json"), {}) or {}
+    names = [str(x) for x in uni.get("names", [])]
+    pool = list(dict.fromkeys(names + list(hist_names)))
+    return pool
+
+
+def pick_analysis_date(histories):
+    lasts = []
+    for d in histories.values():
+        try:
+            lasts.append(pd.to_datetime(d["日期"], errors="coerce").max().date())
+        except Exception:  # noqa: BLE001
+            continue
+    lasts = [d for d in lasts if d is not None and not pd.isna(d)]
+    if not lasts:
+        return None
+    counts = {}
+    for d in lasts:
+        counts[d] = counts.get(d, 0) + 1
+    main = max(counts, key=counts.get)
+    if counts[main] / len(lasts) >= 0.6:
+        return main
+    return max(lasts)
+
+
+def main():
+    histories = _read_histories()
+    if not histories:
+        raise SystemExit("没有日线数据：请先运行 fetch.py，或确认 data/ 下有板块 CSV")
+    analysis_date = pick_analysis_date(histories)
+    ds = analysis_date.strftime("%Y-%m-%d")
+    pool = build_pool(list(histories.keys()))
+    flow, flow_meta = load_flow(ds)
+    breadth, breadth_meta = load_breadth(ds)
+    status_file = _read_json(os.path.join(DATA, "_status.json"), {}) or {}
+
+    # ---- 采集池成交额（仅限采集到的板块，不是全市场）----
+    amt_panel = pd.DataFrame({
+        k: pd.to_numeric(v.set_index(pd.to_datetime(v["日期"], errors="coerce"))["成交额"],
+                         errors="coerce")
+        for k, v in histories.items()
     })
-    print("Built " + str(out / "index.html"))
-    print("No live data is fabricated. Missing data remain explicitly empty.")
-    return payload
+    total_amt = amt_panel.sum(axis=1, min_count=5)
+    pool_size = int(amt_panel.shape[1])
 
+    rows = []
+    for name in pool:
+        df = histories.get(name)
+        base = {"name": name, "score": None, "advice": "数据不足",
+                "parts": {"trend": None, "vol_price": None, "flow": None,
+                          "breadth": None, "volatility": None},
+                "missing": [], "label": None, "breadth": None, "breadth_date": None,
+                "net1": None, "net5": None, "flow_date": flow_meta.get("date"),
+                "data_date": None, "data_status": "无日线缓存",
+                "status_note": "未采集到该板块日线", "trend_state": None,
+                "trend_days": None, "trend_lower_bound": False,
+                "amt_pct": None, "pos": None, "atr_rank": None, "atr_sample": None,
+                "ret1": None, "ret5": None, "vol_ratio": None}
+        if df is None:
+            rows.append(base)
+            continue
+        try:
+            info = analyze(df)
+        except Exception as e:  # noqa: BLE001
+            base["data_status"] = "计算失败"
+            base["status_note"] = str(e)[:80]
+            rows.append(base)
+            continue
+
+        base["data_date"] = info["last_date"]
+        base["status_note"] = info.get("status_note")
+        d = info.get("details", {})
+        base.update({"label": d.get("label"), "trend_state": d.get("trend_state"),
+                     "trend_days": d.get("trend_days"),
+                     "trend_lower_bound": d.get("trend_lower_bound", False),
+                     "amt_pct": d.get("amt_pct"), "pos": d.get("pos"),
+                     "atr_rank": d.get("atr_rank"), "atr_sample": d.get("atr_sample"),
+                     "ret1": d.get("ret1"), "ret5": d.get("ret5"),
+                     "vol_ratio": d.get("vol_ratio"),
+                     "bars": info.get("bars")})
+        if info.get("status") != "ok":
+            base["data_status"] = info.get("status", "不可用")
+            rows.append(base)
+            continue
+
+        base["data_status"] = "当日" if info["last_date"] == ds else "日期滞后"
+        parts = dict(info["dims"])
+
+        # ---- 资金：来源定义的行业净流（不是机构身份证明）----
+        fl = flow.get(name)
+        if fl is None:
+            base["missing"].append("资金流缺失" if flow_meta["status"] == "ok"
+                                   else f"资金流不可用（{flow_meta['reason']}）")
+        else:
+            net5, net1 = fl.get("net5"), fl.get("net1")
+            base["net5"], base["net1"] = net5, net1
+            amt5_yi = float(pd.to_numeric(df["成交额"], errors="coerce").iloc[-5:].mean() / 1e8)
+            if net5 is None or amt5_yi <= 0:
+                base["missing"].append("资金净额为空")
+            else:
+                ratio = max(-6.0, min(6.0, net5 / (amt5_yi * 5) * 100))
+                parts["flow"] = round(max(0.0, min(15.0, 7.5 + ratio * 1.6)), 1)
+
+        # ---- 广度：up/(up+down)，不含平盘，非全成分股 ----
+        bd = breadth.get(name)
+        if bd is None:
+            base["missing"].append(f"广度不可用（{breadth_meta['reason'] or '缺该板块快照'}）")
+        else:
+            base["breadth"] = bd["breadth"]
+            base["breadth_date"] = breadth_meta.get("date")
+            parts["breadth"] = round(max(0.0, min(15.0, (bd["breadth"] - 25) / 50 * 15 + 2)), 1)
+
+        base["parts"] = parts
+        missing = [k for k, v in (("趋势", parts["trend"]), ("量价", parts["vol_price"]),
+                                  ("资金", parts["flow"]), ("广度", parts["breadth"]),
+                                  ("波动", parts["volatility"])) if v is None]
+        if missing:
+            base["missing"].append("缺：" + "/".join(missing))
+        if info["last_date"] != ds:
+            base["missing"].append(f"日线日期 {info['last_date']} ≠ 分析日 {ds}")
+
+        # ---- 总分：五维齐备且日期一致才可用 ----
+        score = None
+        if not missing and info["last_date"] == ds:
+            score = round(sum(parts.values()), 1)
+        base["score"] = score
+
+        # ---- 建议：风险标签优先 ----
+        label = base["label"]
+        st = base["trend_state"]
+        if score is None:
+            base["advice"] = "数据不足"
+            if not base["status_note"]:
+                base["status_note"] = "数据不完整，综合评分不可用"
+        elif label in RISK_LABELS:
+            base["advice"] = "回避"
+        elif st == "多头":
+            if label in GOOD_LABELS and score >= 70:
+                base["advice"] = "重点配置"
+            elif label in GOOD_LABELS:
+                base["advice"] = "可参与"
+            else:
+                base["advice"] = "持有观察"
+        else:
+            net5 = base["net5"] or 0
+            if label == "低位缩量待确认" and net5 > 0:
+                base["advice"] = "等转多"
+            elif score >= 60:
+                base["advice"] = "等转多"
+            else:
+                base["advice"] = "观望"
+
+        reason = []
+        reason.append(f"{st}{info['details']['trend_days']}天" if st else "趋势未知")
+        if label:
+            reason.append(label)
+        if base["net5"] is not None:
+            reason.append(f"行业净流5日{base['net5']:+.0f}亿")
+        if base["breadth"] is not None:
+            reason.append(f"广度{base['breadth']:.0f}%")
+        base["reason"] = " · ".join(reason)
+        rows.append(base)
+
+    PRI = {"重点配置": 0, "可参与": 1, "等转多": 2, "回避": 3, "持有观察": 4,
+           "观望": 5, "数据不足": 6}
+    rows.sort(key=lambda r: (PRI[r["advice"]], -(r["score"] if r["score"] is not None else -1),
+                             r["name"]))
+
+    # ---- 概览 ----
+    scored = [r for r in rows if r["score"] is not None]
+    rets = [r["ret1"] for r in rows if r["ret1"] is not None]
+    med = median(rets)
+    yes = sum(1 for r in rows if r["trend_state"] == "多头")
+    amts = [r["amt_pct"] for r in rows if r["amt_pct"] is not None]
+    amed = median(amts)
+    atrs = [r["atr_rank"] for r in rows if r["atr_rank"] is not None]
+    amed_atr = median(atrs)
+    missing_rows = [r for r in rows if r["score"] is None]
+
+    tone = "涨跌分化" if med is None else ("普跌" if med <= -2 else ("普涨" if med >= 2 else "涨跌分化"))
+    vt = "量能未知" if amed is None else ("缩量" if amed < 40 else ("放量" if amed >= 70 else "量能平稳"))
+    bits = [f"采集池 {len(rows)} 个行业（{tone}，{vt}）"]
+    if med is not None:
+        bits.append(f"涨跌中位数 {med:+.2f}%")
+    bits.append(f"{yes}/{len(rows)} 个行业站上 20 日线")
+    if amed_atr is not None:
+        bits.append(f"波动中位分位 {amed_atr:.0f}%")
+    if missing_rows:
+        bits.append(f"{len(missing_rows)} 个行业评分不可用")
+    summary = " ・ ".join(bits)
+
+    integrity_problems = list(status_file.get("problems") or [])
+    if missing_rows:
+        integrity_problems.append(f"{len(missing_rows)} 个行业综合评分不可用")
+    integrity = "complete" if not integrity_problems else "incomplete"
+
+    # ---- 数据来源披露：缓存 ≠ 本轮网络采集 ----
+    hs = status_file.get("histories") or {}
+    hist_ok, hist_skip = int(hs.get("ok") or 0), int(hs.get("skipped") or 0)
+    if hist_ok > 0:
+        hist_source = f"本轮网络采集（更新 {hist_ok} 个板块）"
+    elif hist_skip > 0:
+        hist_source = f"本地缓存（{hist_skip} 个板块已是最新，本次未重抓）"
+    else:
+        hist_source = "本地缓存（无 _status.json 记录）"
+    sources = {
+        "history": hist_source,
+        "history_run_at": hs.get("fetched_at"),
+        "flow": (f"{flow_meta.get('fetched_at')} 取数（日期依交易日历推定）"
+                 if flow_meta.get("fetched_at") else flow_meta.get("reason")),
+        "breadth": (f"{breadth_meta.get('date')} 快照（日期推定）"
+                    if breadth_meta.get("date") else breadth_meta.get("reason")),
+        "status_file": "data/_status.json" if status_file else None,
+    }
+
+    payload = {
+        "date": ds,
+        "generated": cal.now_sh().strftime("%Y-%m-%d %H:%M"),
+        "summary": summary,
+        "integrity": integrity,
+        "problems": integrity_problems[:6],
+        "coverage": {"pool": len(rows), "scored": len(scored),
+                     "amt_pool": pool_size,
+                     "flow": flow_meta, "breadth": breadth_meta},
+        "sources": sources,
+        "rows": rows,
+    }
+    data = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    html = TEMPLATE.replace("__DATA__", data)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(html)
+    os.replace(tmp, OUT)
+
+    health = {
+        "app": "sector-radar",
+        "version": "v2-fixed",
+        "generated_at": cal.now_sh().strftime("%Y-%m-%dT%H:%M:%S+08:00"),
+        "ok": integrity == "complete",
+        "integrity": integrity,
+        "data_date": ds,
+        "data_date_inferred": True,
+        "sectors": len(rows),
+        "scored": len(scored),
+        "missing_rows": len(missing_rows),
+        "flow_status": flow_meta["status"],
+        "breadth_status": breadth_meta["status"],
+        "problems": integrity_problems[:6],
+    }
+    with open(HEALTH + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(health, f, ensure_ascii=False, indent=1)
+    os.replace(HEALTH + ".tmp", HEALTH)
+
+    print(f"已生成 {OUT}：{len(rows)} 个行业，可评分 {len(scored)}，数据日 {ds}")
+    print(summary)
+    from collections import Counter
+    print(dict(Counter(r["advice"] for r in rows)))
+    if integrity_problems:
+        print("数据不完整：", integrity_problems[:6])
+    return 0
+
+
+TEMPLATE = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>板块量价雷达</title>
+<style>
+  :root{--bg:#f5f6f8;--card:#fff;--line:#e8eaed;--txt:#1a1d21;--sub:#6b7280;
+    --up:#d93025;--down:#0b8043;--opp:#1668dc;--risk:#d97706;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-size:14px;line-height:1.6;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1420px;margin:0 auto;padding:28px 20px 60px}
+  h1{font-size:22px;margin:0 0 10px;letter-spacing:-.3px}
+  .brief{font-size:14.5px;color:#2b3038;background:#fff;border:1px solid var(--line);
+    border-left:3px solid #1a1d21;border-radius:0 10px 10px 0;padding:11px 15px;margin-bottom:10px}
+  .meta{color:var(--sub);font-size:13px;margin-bottom:8px}
+  .meta b{color:var(--txt);font-weight:600}
+  .badge{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;margin-left:4px}
+  .b-ok{background:#e9f6ee;color:#0b8043;border:1px solid #cfe9d9}
+  .b-warn{background:#fff7ed;color:#b45309;border:1px solid #fdeacd}
+  .notice{display:none;margin:0 0 16px;padding:10px 14px;border-radius:10px;font-size:13px;
+    background:#fffbeb;border:1px solid #f7ecc8;color:#7c5c00}
+  .notice.show{display:block}
+
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:24px;align-items:start}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h3{margin:0 0 3px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px}
+  .dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+  .card .hint{color:var(--sub);font-size:12px;margin-bottom:9px}
+  .card ul{margin:0;padding:0;list-style:none}
+  .card li{padding:6px 0;border-top:1px dashed var(--line);font-size:13.5px;
+    display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+  .card li:first-child{border-top:none}
+  .card li .n{color:var(--sub);font-size:12px;white-space:nowrap}
+  .card li em{font-style:normal;color:#8b9199;font-size:11.5px;margin-left:5px}
+  .empty{color:#c2c6cc;font-size:13px}
+
+  .toolbar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
+  button{background:#fff;border:1px solid var(--line);color:var(--sub);padding:6px 14px;
+    border-radius:8px;cursor:pointer;font-size:13px;font-family:inherit;transition:.15s}
+  button:hover{border-color:#c9ccd1}
+  button.on{background:var(--txt);color:#fff;border-color:var(--txt)}
+  .count{margin-left:auto;color:var(--sub);font-size:12.5px}
+
+  .tablewrap{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:auto}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-weight:500;color:var(--sub);font-size:12px;padding:11px 10px;
+    background:#fafbfc;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:10px;border-bottom:1px solid #f2f3f5;vertical-align:middle}
+  tr:last-child td{border-bottom:none}
+  tbody tr:hover{background:#fbfcfd}
+  .sname{font-weight:600;white-space:nowrap}
+  .rs{font-size:11.5px;color:#9aa1ab;font-weight:400;margin-top:1px;white-space:nowrap}
+  .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--sub)}
+
+  .trend{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;white-space:nowrap}
+  .trend i{width:6px;height:6px;border-radius:50%;display:inline-block}
+  .ty{color:#0b8043}.tn{color:#9aa1ab}.tf{color:#8b6b00}
+
+  .bar{position:relative;height:6px;background:#eef0f3;border-radius:3px;width:60px;
+    display:inline-block;vertical-align:middle}
+  .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;display:block}
+  .barwrap{display:flex;align-items:center;gap:6px}
+  .barwrap em{font-style:normal;font-size:11.5px;color:var(--sub);
+    font-variant-numeric:tabular-nums;width:24px}
+
+  .sc{font-weight:700;font-variant-numeric:tabular-nums;font-size:15px}
+  .sc.hi{color:#1668dc}.sc.mid{color:#4b5563}.sc.lo{color:#b0b6bd}
+  .na{color:#c2c6cc}
+  .date{font-size:11.5px;color:#9aa1ab;white-space:nowrap}
+  .st{font-size:11px;padding:1px 7px;border-radius:20px;white-space:nowrap;
+    background:#f4f5f7;color:#8b9199;border:1px solid #ebedf0;display:inline-block}
+  .st.bad{background:#fff7ed;color:#b45309;border-color:#fdeacd}
+  .parts{font-size:11px;color:#7b828c;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .parts b{color:#3f464f;font-weight:600}
+  .miss{color:#b45309}
+
+  .tag{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;white-space:nowrap}
+  .a-buy{color:#fff;background:#1668dc}
+  .a-join{color:#1668dc;background:#eff5ff;border:1px solid #dbe8ff}
+  .a-hold{color:#8b9199;background:#f4f5f7;border:1px solid #ebedf0}
+  .a-wait{color:#7c5c00;background:#fff9e8;border:1px solid #f7ecc8}
+  .a-avoid{color:#d97706;background:#fff7ed;border:1px solid #fdeacd}
+  .a-na{color:#8b9199;background:#f4f5f7;border:1px dashed #dcdfe4}
+
+  details{margin-top:26px;background:#fff;border:1px solid var(--line);
+    border-radius:12px;padding:14px 18px}
+  summary{cursor:pointer;color:var(--sub);font-size:13px;font-weight:500}
+  details p{color:#5b6169;font-size:13px;margin:10px 0 0;line-height:1.75}
+  details b{color:var(--txt)}
+
+  @media(max-width:980px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>板块量价雷达</h1>
+    <div class="brief" id="sum"></div>
+    <div class="meta">数据日期 <b id="d"></b><span class="badge b-warn" id="di">推定</span>
+      ・ 覆盖 <b id="c"></b> 个行业 ・ 可评分 <b id="sc"></b> ・ 生成于 <span id="g"></span>
+      <span class="badge" id="integ"></span></div>
+    <div class="meta" id="src" style="font-size:12px"></div>
+    <div class="notice" id="notice"></div>
+  </header>
+
+  <div class="cards">
+    <div class="card">
+      <h3><i class="dot" style="background:#1668dc"></i>今天可以动手</h3>
+      <div class="hint">趋势向上，且量价资金共振</div>
+      <ul id="l-buy"></ul>
+    </div>
+    <div class="card">
+      <h3><i class="dot" style="background:#d97706"></i>今天要躲开</h3>
+      <div class="hint">放量下跌、高位派发、冲高回落</div>
+      <ul id="l-avoid"></ul>
+    </div>
+    <div class="card">
+      <h3><i class="dot" style="background:#c9a227"></i>等它转多</h3>
+      <div class="hint">低位缩量，趋势还没确认</div>
+      <ul id="l-wait"></ul>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button class="on" data-f="all">全部</button>
+    <button data-f="buy">可动手</button>
+    <button data-f="wait">等转多</button>
+    <button data-f="avoid">要躲开</button>
+    <button data-f="trend">站上20日线</button>
+    <button data-f="gap">数据不足</button>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr>
+        <th>板块 / 依据</th><th>今日</th><th>数据日</th><th>趋势</th><th>量能</th>
+        <th>位置*</th><th>行业净流5日</th><th>广度</th><th>五维分项</th><th>评分</th><th>建议</th>
+      </tr></thead>
+      <tbody id="tb"></tbody>
+    </table>
+  </div>
+
+  <details>
+    <summary>这五列背后的逻辑（点开）</summary>
+    <p><b>趋势 = 20 日均线。</b>收盘价高于 MA20 超过 0.15% 记为多头，低于 0.15% 记为空头，之间记为持平。后面数字是同一状态连续天数，已剔除 MA20 形成前的 19 根热身；若连续段一直回溯到首根有效 MA20，会标「≥」表示真实起点未知。</p>
+    <p><b>量能温度。</b>5 日均成交额在过去一年（最多 250 个交易日）的分位。低于 40 叫缩量，高于 85 叫爆量。关键不是大小本身，而是「在什么位置放量」。</p>
+    <p><b>位置*（不是估值）。</b>现价在近一年最高最低之间的相对位置，0 是区间最低、100 是最高。免费数据源没有稳定的 90 行业 PE/PB 历史分位，所以这里只描述价格位置，不代表贵或便宜。</p>
+    <p><b>行业净流5日。</b>同花顺行业板块「净额」字段（亿元），是数据源自己定义的行业资金净流入额，不等于、也不能证明是「主力」或「机构」的钱。</p>
+    <p><b>广度。</b>板块内上涨家数 ÷（上涨 + 下跌），<b>不含平盘</b>，也不是全部成分股口径；快照日期会一并标出。</p>
+    <p><b>评分。</b>趋势 30 + 量价 25 + 资金 15 + 广度 15 + 波动 15，满分 100。波动按 ATR20 占收盘价的百分位计算，越低分越高，样本长度见下。</p>
+    <p><b>数据不足就不给分。</b>资金、广度、日线日期任一项缺失或与分析日不一致时，总分为空并显示「数据不足」，不会用默认分补齐，也不会给出「重点配置 / 可参与」。</p>
+    <p><b>拥挤度只在采集池内比较。</b>成交额占比的分母是本次实际采集到的行业集合，不是全市场，跨池比较没有意义。</p>
+    <p style="color:#8b9199;margin-top:14px">本页面只做量价关系的客观统计，不预测涨跌，不构成投资建议。所有私人持仓都保存在你自己的浏览器/电脑里，本页不读取 localStorage、也不上传任何持仓数据；若你从旧版升级，旧版留下的本地数据不会被读取。</p>
+  </details>
+</div>
+
+<script>
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+  {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+$('sum').textContent = D.summary;
+$('d').textContent = D.date;
+$('c').textContent = D.coverage.pool;
+$('sc').textContent = D.coverage.scored;
+$('g').textContent = D.generated;
+$('di').textContent = '日期推定';
+$('di').title = '快照源无日期字段，按交易日历 + 日线锚定推定；资金流接口亦无日期';
+$('src').textContent = '数据来源：日线 ' + D.sources.history +
+  ' ・ 资金 ' + (D.sources.flow || '缺失') +
+  ' ・ 广度 ' + (D.sources.breadth || '缺失');
+
+const ig = $('integ');
+if (D.integrity === 'complete') {
+  ig.className = 'badge b-ok'; ig.textContent = '数据完整';
+} else {
+  ig.className = 'badge b-warn'; ig.textContent = '数据不完整';
+  $('notice').className = 'notice show';
+  $('notice').textContent = '数据不完整：' + (D.problems.join('；') || '部分维度缺失') +
+    '。缺失维度的行业不给综合评分，也不给「重点配置 / 可参与」。';
+}
+
+const fmt = v => v == null ? '—' : ((v > 0 ? '+' : '') + Number(v).toFixed(2) + '%');
+const cls = v => v == null ? 'flat' : (v > 0.005 ? 'up' : (v < -0.005 ? 'down' : 'flat'));
+const barColor = p => p >= 85 ? '#d97706' : (p >= 40 ? '#1668dc' : '#b6bcc4');
+const bar = (p, c) => p == null ? '<span class="na">—</span>' :
+  `<div class="barwrap"><div class="bar"><i style="width:${Math.max(3, Math.min(100, p))}%;background:${c}"></i></div><em>${p}</em></div>`;
+const ADV = {"重点配置":"a-buy","可参与":"a-join","持有观察":"a-hold","等转多":"a-wait",
+             "回避":"a-avoid","观望":"a-hold","数据不足":"a-na"};
+
+function listOf(fn, max) {
+  const l = D.rows.filter(fn).slice(0, max);
+  if (!l.length) return '<li class="empty">今天无</li>';
+  return l.map(r => `<li><span><b>${esc(r.name)}</b><em>${esc(r.label || '')}</em></span>` +
+    `<span class="n">${r.score == null ? '—' : r.score.toFixed(0) + ' 分'}</span></li>`).join('');
+}
+$('l-buy').innerHTML = listOf(r => r.advice === '重点配置' || r.advice === '可参与', 3);
+$('l-avoid').innerHTML = listOf(r => r.advice === '回避', 3);
+$('l-wait').innerHTML = listOf(r => r.advice === '等转多', 3);
+
+const DIM = [
+  ['trend', '趋势', 30], ['vol_price', '量价', 25], ['flow', '资金', 15],
+  ['breadth', '广度', 15], ['volatility', '波动', 15]
+];
+function partsCell(r) {
+  const seg = DIM.map(([k, label, max]) => {
+    const v = r.parts[k];
+    return v == null
+      ? `<span class="miss" title="${label}缺失">${label}—</span>`
+      : `<span title="${label} ${v}/${max}">${v}</span>`;
+  });
+  const tip = DIM.map(([k, label, max]) => `${label} ${r.parts[k] == null ? '缺失' : r.parts[k] + '/' + max}`).join('  ');
+  return `<div class="parts" title="${esc(tip)}"><b>${seg.join('·')}</b></div>`;
+}
+function trendCell(r) {
+  if (!r.trend_state) return '<span class="na">—</span>';
+  const c = r.trend_state === '多头' ? 'ty' : (r.trend_state === '持平' ? 'tf' : 'tn');
+  const col = r.trend_state === '多头' ? '#0b8043' : (r.trend_state === '持平' ? '#c9a227' : '#c9ccd1');
+  const n = (r.trend_lower_bound ? '≥' : '') + r.trend_days;
+  return `<span class="trend ${c}"><i style="background:${col}"></i>${esc(r.trend_state)} ${n}天</span>`;
+}
+
+function render(f) {
+  let rows = D.rows;
+  if (f === 'buy') rows = rows.filter(r => r.advice === '重点配置' || r.advice === '可参与');
+  else if (f === 'wait') rows = rows.filter(r => r.advice === '等转多');
+  else if (f === 'avoid') rows = rows.filter(r => r.advice === '回避');
+  else if (f === 'trend') rows = rows.filter(r => r.trend_state === '多头');
+  else if (f === 'gap') rows = rows.filter(r => r.score == null);
+  $('count').textContent = `共 ${rows.length} 个`;
+  const tb = $('tb');
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="11" style="color:#c2c6cc;text-align:center;padding:34px">这一类今天没有板块</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map(r => `<tr>
+    <td><div class="sname">${esc(r.name)}</div><div class="rs">${esc(r.reason || r.status_note || '')}</div></td>
+    <td class="num ${cls(r.ret1)}">${fmt(r.ret1)}</td>
+    <td><div class="date">${esc(r.data_date || '—')}</div>
+      <span class="st ${r.data_status === '当日' ? '' : 'bad'}" title="${esc(r.status_note || '')}">${esc(r.data_status)}</span></td>
+    <td>${trendCell(r)}</td>
+    <td>${bar(r.amt_pct, barColor(r.amt_pct))}</td>
+    <td>${bar(r.pos, '#8b93a1')}</td>
+    <td class="num ${cls(r.net5)}">${r.net5 == null ? '—' :
+      (Math.abs(r.net5) < 0.5 ? '0亿' : ((r.net5 > 0 ? '+' : '') + r.net5.toFixed(0) + '亿'))}</td>
+    <td class="num ${r.breadth == null ? 'flat' : (r.breadth >= 60 ? 'up' : (r.breadth <= 35 ? 'down' : 'flat'))}">
+      ${r.breadth == null ? '—' : Number(r.breadth).toFixed(0) + '%'}</td>
+    <td>${partsCell(r)}</td>
+    <td><span class="sc ${r.score == null ? 'lo' : (r.score >= 72 ? 'hi' : (r.score >= 55 ? 'mid' : 'lo'))}">${r.score == null ? '—' : r.score.toFixed(0)}</span></td>
+    <td><span class="tag ${ADV[r.advice] || 'a-hold'}">${esc(r.advice)}</span></td>
+  </tr>`).join('');
+}
+
+document.querySelectorAll('.toolbar button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('.toolbar button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on'); render(b.dataset.f);
+  };
+});
+render('all');
+</script>
+</body>
+</html>
+"""
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, default=ROOT / "site")
-    args = parser.parse_args()
-    build(args.output)
+    raise SystemExit(main())

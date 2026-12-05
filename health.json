@@ -1,0 +1,15 @@
+{
+ "app": "sector-radar",
+ "version": "v2-fixed",
+ "generated_at": "2026-12-05T18:19:04+08:00",
+ "ok": true,
+ "integrity": "complete",
+ "data_date": "2026-12-04",
+ "data_date_inferred": true,
+ "sectors": 90,
+ "scored": 90,
+ "missing_rows": 0,
+ "flow_status": "ok",
+ "breadth_status": "ok",
+ "problems": []
+}
