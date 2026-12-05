@@ -2,16 +2,16 @@
  "expected": "2026-12-04",
  "basis": "非交易日，取最近交易日",
  "calendar": {
-  "source": "builtin",
+  "source": "akshare_cache",
   "verified": true,
-  "coverage": "2024-01-01~2026-12-31",
-  "note": null
+  "coverage": "1990-12-19~2026-12-31",
+  "fetched_at": "2026-12-05 18:18:59"
  },
- "started_at": "2026-12-05 18:18:57",
+ "started_at": "2026-12-05 19:32:15",
  "trade_calendar": {
   "dataset": "trade_calendar",
   "attempts": 3,
-  "fetched_at": "2026-12-05 18:18:57",
+  "fetched_at": "2026-12-05 19:32:15",
   "function": "calendar_trade_date_hist_sina",
   "status": "ok",
   "rows": 8797,
@@ -28,7 +28,7 @@
   "skipped": 90,
   "failed": 0,
   "fail_sample": [],
-  "fetched_at": "2026-12-05 18:18:59",
+  "fetched_at": "2026-12-05 19:32:16",
   "target_date": "2026-12-04"
  },
  "summary": {
@@ -40,7 +40,7 @@
   "date_inferred": true,
   "date_confidence": "high",
   "date_basis": "交易日历+日线锚定(2026-12-04)",
-  "fetched_at": "2026-12-05 18:19:00"
+  "fetched_at": "2026-12-05 19:32:16"
  },
  "flow": {
   "dataset": "flow",
@@ -48,8 +48,208 @@
   "rows": 90,
   "data_date": "2026-12-04",
   "date_inferred": true,
-  "fetched_at": "2026-12-05 18:19:02",
+  "fetched_at": "2026-12-05 19:32:19",
   "error": null
+ },
+ "public_assets": {
+  "dataset": "public_assets",
+  "target_date": "2026-12-04",
+  "fetched_at": "2026-12-05 19:32:19",
+  "items": {
+   "index:000688": {
+    "kind": "index",
+    "code": "000688",
+    "name": "科创50",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:000698": {
+    "kind": "index",
+    "code": "000698",
+    "name": "科创100",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:399006": {
+    "kind": "index",
+    "code": "399006",
+    "name": "创业板指",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:000905": {
+    "kind": "index",
+    "code": "000905",
+    "name": "中证500",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:000852": {
+    "kind": "index",
+    "code": "000852",
+    "name": "中证1000",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:932000": {
+    "kind": "index",
+    "code": "932000",
+    "name": "中证2000",
+    "status": "missing",
+    "date": null,
+    "source": null,
+    "error": "FetchError: sina:KeyError: 'date'；em:Push2RateLimitError: 东方财富 push2 行情服务器断开了连接，通常是短时间内请求过多，当前 IP 被临时限流。首次限"
+   },
+   "index:000300": {
+    "kind": "index",
+    "code": "000300",
+    "name": "沪深300",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:000016": {
+    "kind": "index",
+    "code": "000016",
+    "name": "上证50",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "index:899050": {
+    "kind": "index",
+    "code": "899050",
+    "name": "北证50",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:588000": {
+    "kind": "etf",
+    "code": "588000",
+    "name": "科创50ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:159915": {
+    "kind": "etf",
+    "code": "159915",
+    "name": "创业板ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:588100": {
+    "kind": "etf",
+    "code": "588100",
+    "name": "科创100ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:159845": {
+    "kind": "etf",
+    "code": "159845",
+    "name": "中证1000ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:510500": {
+    "kind": "etf",
+    "code": "510500",
+    "name": "中证500ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:510300": {
+    "kind": "etf",
+    "code": "510300",
+    "name": "沪深300ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:512400": {
+    "kind": "etf",
+    "code": "512400",
+    "name": "有色ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:518880": {
+    "kind": "etf",
+    "code": "518880",
+    "name": "黄金ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:512880": {
+    "kind": "etf",
+    "code": "512880",
+    "name": "证券ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:159995": {
+    "kind": "etf",
+    "code": "159995",
+    "name": "芯片ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:512480": {
+    "kind": "etf",
+    "code": "512480",
+    "name": "半导体ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   },
+   "etf:515030": {
+    "kind": "etf",
+    "code": "515030",
+    "name": "新能源车ETF",
+    "status": "cached",
+    "date": "2026-12-04",
+    "source": "本地缓存",
+    "note": "已是最新交易日，本次未重抓"
+   }
+  },
+  "ok": 0,
+  "stale": 0,
+  "cached": 20,
+  "missing": 1
  },
  "coverage": {
   "universe": 90,
@@ -60,5 +260,5 @@
  "integrity": "complete",
  "problems": [],
  "expected_trade_date": "2026-12-04",
- "generated_at": "2026-12-05 18:19:03"
+ "generated_at": "2026-12-05 19:32:33"
 }

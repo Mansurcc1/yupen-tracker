@@ -1,0 +1,240 @@
+{
+ "dataset": "public_assets",
+ "target_date": "2026-12-04",
+ "fetched_at": "2026-12-05 19:34:05",
+ "items": {
+  "index:000688": {
+   "kind": "index",
+   "code": "000688",
+   "name": "科创50",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 1678,
+   "error": null
+  },
+  "index:000698": {
+   "kind": "index",
+   "code": "000698",
+   "name": "科创100",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 1678,
+   "error": null
+  },
+  "index:399006": {
+   "kind": "index",
+   "code": "399006",
+   "name": "创业板指",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 4010,
+   "error": null
+  },
+  "index:000905": {
+   "kind": "index",
+   "code": "000905",
+   "name": "中证500",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 5324,
+   "error": null
+  },
+  "index:000852": {
+   "kind": "index",
+   "code": "000852",
+   "name": "中证1000",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 2951,
+   "error": null
+  },
+  "index:932000": {
+   "kind": "index",
+   "code": "932000",
+   "name": "中证2000",
+   "status": "missing",
+   "date": null,
+   "source": null,
+   "error": "FetchError: sina:KeyError: 'date'；em:Push2RateLimitError: 东方财富 push2 行情服务器断开了连接，通常是短时间内请求过多，当前 IP 被临时限流。首次限"
+  },
+  "index:000300": {
+   "kind": "index",
+   "code": "000300",
+   "name": "沪深300",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 6045,
+   "error": null
+  },
+  "index:000016": {
+   "kind": "index",
+   "code": "000016",
+   "name": "上证50",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 5567,
+   "error": null
+  },
+  "index:899050": {
+   "kind": "index",
+   "code": "899050",
+   "name": "北证50",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "指数日线",
+   "rows": 1115,
+   "error": null
+  },
+  "etf:588000": {
+   "kind": "etf",
+   "code": "588000",
+   "name": "科创50ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 1469,
+   "error": null
+  },
+  "etf:159915": {
+   "kind": "etf",
+   "code": "159915",
+   "name": "创业板ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 3638,
+   "error": null
+  },
+  "etf:588100": {
+   "kind": "etf",
+   "code": "588100",
+   "name": "科创100ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 1099,
+   "error": null
+  },
+  "etf:159845": {
+   "kind": "etf",
+   "code": "159845",
+   "name": "中证1000ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 1378,
+   "error": null
+  },
+  "etf:510500": {
+   "kind": "etf",
+   "code": "510500",
+   "name": "中证500ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 3333,
+   "error": null
+  },
+  "etf:510300": {
+   "kind": "etf",
+   "code": "510300",
+   "name": "沪深300ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 3530,
+   "error": null
+  },
+  "etf:512400": {
+   "kind": "etf",
+   "code": "512400",
+   "name": "有色ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 2246,
+   "error": null
+  },
+  "etf:518880": {
+   "kind": "etf",
+   "code": "518880",
+   "name": "黄金ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 3247,
+   "error": null
+  },
+  "etf:512880": {
+   "kind": "etf",
+   "code": "512880",
+   "name": "证券ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 2507,
+   "error": null
+  },
+  "etf:159995": {
+   "kind": "etf",
+   "code": "159995",
+   "name": "芯片ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 1657,
+   "error": null
+  },
+  "etf:512480": {
+   "kind": "etf",
+   "code": "512480",
+   "name": "半导体ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 1816,
+   "error": null
+  },
+  "etf:515030": {
+   "kind": "etf",
+   "code": "515030",
+   "name": "新能源车ETF",
+   "status": "ok",
+   "date": "2026-12-04",
+   "source": "sina",
+   "basis": "未复权（新浪源，无前复权）",
+   "rows": 1640,
+   "error": null
+  }
+ },
+ "ok": 20,
+ "stale": 0,
+ "cached": 0,
+ "missing": 1
+}

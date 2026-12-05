@@ -371,6 +371,9 @@ def probe():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", action="store_true", help="最小真实取数测试")
+    ap.add_argument("--public-only", action="store_true", help="只更新宽基指数/ETF")
+    ap.add_argument("--skip-public", action="store_true", help="只更新 90 行业，不动公开标的")
+    ap.add_argument("--force-public", action="store_true", help="公开标的即使已最新也重新抓取")
     args = ap.parse_args()
     if args.probe:
         probe()
@@ -380,6 +383,11 @@ def main():
     e = cal.expected_data_date()
     target = e["expected"]
     print(f"上海时间 {sh_now_str()} | 期望数据日 {target} | {e['basis']}", flush=True)
+    if args.public_only:
+        import fetch_public
+        report = fetch_public.collect_public(target, force=args.force_public)
+        print("公开标的:", {k: report[k] for k in ("ok", "stale", "cached", "missing")})
+        return 0 if report["missing"] == 0 and report["stale"] == 0 else 2
     status = {"expected": str(target), "basis": e["basis"],
               "calendar": e["calendar"], "started_at": sh_now_str()}
 
@@ -409,6 +417,13 @@ def main():
                              "error": str(ex)[:180], "fetched_at": sh_now_str()}
 
     status["flow"] = fetch_flow(target)
+
+    if not args.skip_public:
+        import fetch_public
+        print("抓取宽基指数 / ETF（21 个公开标的）", flush=True)
+        status["public_assets"] = fetch_public.collect_public(target)
+        p = status["public_assets"]
+        print("公开标的:", {k: p[k] for k in ("ok", "stale", "cached", "missing")})
 
     status = evaluate_status(status, target, names)
     _atomic_write_json(status, STATUS_PATH)
