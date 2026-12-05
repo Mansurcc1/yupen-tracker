@@ -1,0 +1,33 @@
+name: layout-v2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move data and tests into place
+        run: |
+          set -e
+          git config user.name "yupen-bot"
+          git config user.email "actions@users.noreply.github.com"
+          mkdir -p data tests_v2
+          if [ -f test_radar.py ]; then git mv test_radar.py tests_v2/test_radar.py; fi
+          for f in *.csv; do
+            if [ -f "$f" ]; then git mv "$f" "data/$f"; fi
+          done
+          for f in _source.json _status.json _universe.json; do
+            if [ -f "$f" ]; then git mv "$f" "data/$f"; fi
+          done
+          printf "%s\n" ".venv/" "venv/" "__pycache__/" "*.pyc" "*.log" "portfolio*.json" ".env" > .gitignore
+          git add -A
+          git add -f data
+          git commit -m "Move V2 data into data/ and tests into tests_v2/, allow data tracking"
+          git push
