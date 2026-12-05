@@ -128,6 +128,21 @@ def _last_date(path):
         return None
 
 
+def _cache_verified(path, target):
+    """校验本地缓存确实覆盖目标交易日，且末行收盘价有效（缺失就是缺失，不补假数据）。"""
+    try:
+        import pandas as pd
+        d = pd.read_csv(path, usecols=["日期", "收盘价"])
+        if not len(d):
+            return False
+        day = pd.to_datetime(d["日期"], errors="coerce").max()
+        close = pd.to_numeric(d["收盘价"], errors="coerce").iloc[-1]
+        return (day is not None and not pd.isna(day) and day.date() == target
+                and not pd.isna(close) and float(close) > 0)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def collect_public(target, force=False):
     """抓取全部 21 个公开标的。force=True 时即使缓存已最新也重新抓取。返回状态字典。"""
     import pandas as pd
@@ -135,16 +150,25 @@ def collect_public(target, force=False):
     assets = load_assets(ASSETS_PATH)
     report = {"dataset": "public_assets", "target_date": str(target),
               "fetched_at": sh_now_str(), "items": {}, "ok": 0, "stale": 0,
-              "cached": 0, "missing": 0}
+              "cached": 0, "missing": 0, "verified": 0}
     for asset in assets:
         key = asset_id(asset)
         path = public_path(asset)
         last = _last_date(path) if os.path.exists(path) else None
         item = {"kind": asset["kind"], "code": asset["code"], "name": asset["name"]}
         if last is not None and last >= target and not force:
-            item.update(status="cached", date=str(last), source="本地缓存",
-                        note="已是最新交易日，本次未重抓")
-            report["cached"] += 1
+            # 缓存日期已达目标交易日：数据可用，无需为同一交易日重复请求（否则易被限流）。
+            # 只有末行日期 == 目标交易日且收盘有效时才计入 ok；其它情况仍标 cached。
+            verified = (last == target and _cache_verified(path, target))
+            item.update(status="ok" if verified else "cached", date=str(last),
+                        source="本地缓存",
+                        note=("目标交易日缓存（已校验，本次未重抓）" if verified
+                              else "已是最新交易日，本次未重抓"))
+            if verified:
+                report["ok"] += 1
+                report["verified"] += 1
+            else:
+                report["cached"] += 1
             report["items"][key] = item
             continue
         try:

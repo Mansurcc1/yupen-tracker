@@ -351,7 +351,9 @@ def load_public_assets(analysis_date, assets_path=None, public_dir=None, status_
             fetched_status = st.get("status")
             if fetched_status == "ok":
                 row["quality"] = "ok"
-                row["quality_detail"] = "本次获取"
+                row["quality_detail"] = (
+                    "目标日缓存（已校验）" if st.get("source") == "本地缓存"
+                    else "本次获取")
             elif fetched_status == "stale":
                 row["quality"] = "stale"
                 row["quality_detail"] = "日期滞后"
@@ -617,6 +619,7 @@ def main():
         "missing_rows": len(missing_rows),
         "public_asset_count": len(public_rows),
         "public_assets_ok": public_meta["ok"],
+        "public_assets_verified": public_meta.get("verified", 0),
         "public_assets_stale": public_meta["stale"],
         "public_assets_cached": public_meta["cached"],
         "public_assets_missing": public_meta["missing"],
