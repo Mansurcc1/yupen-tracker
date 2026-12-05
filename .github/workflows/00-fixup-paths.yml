@@ -1,0 +1,37 @@
+name: fixup-paths
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move files into their directories
+        run: |
+          set -e
+          git config user.name "yupen-bot"
+          git config user.email "actions@users.noreply.github.com"
+          mkdir -p web tests .github/workflows
+          git mv app.js web/app.js
+          git mv index.html web/index.html
+          git mv styles.css web/styles.css
+          git mv test_app.cjs tests/test_app.cjs
+          git mv test_core.py tests/test_core.py
+          git mv update.yml .github/workflows/update.yml
+          git commit -m "Move web, tests and workflow files into their directories"
+          git push
+      - name: Remove temporary fixup workflow
+        run: |
+          set -e
+          git config user.name "yupen-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git rm -q .github/workflows/00-fixup-paths.yml
+          git commit -m "Remove temporary fixup workflow"
+          git push
