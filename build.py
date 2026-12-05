@@ -374,6 +374,8 @@ def load_public_assets(analysis_date, assets_path=None, public_dir=None, status_
             "ok": sum(1 for r in rows if r["quality"] == "ok"),
             "stale": sum(1 for r in rows if r["quality"] == "stale"),
             "cached": sum(1 for r in rows if r["quality"] == "cached"),
+            "verified": sum(1 for r in rows if r["quality"] == "ok"
+                            and "已校验" in (r["quality_detail"] or "")),
             "missing": sum(1 for r in rows if r["quality"] in ("missing", "invalid")),
             "scored": sum(1 for r in rows if r["score"] is not None),
             "count": len(rows)}
