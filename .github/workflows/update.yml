@@ -41,8 +41,11 @@ jobs:
       - name: 安装依赖
         run: pip install --quiet -r requirements.txt
 
-      - name: 回归测试
-        run: python -m unittest discover -s tests_v2 -v
+      - name: 回归测试（Python）
+        run: python -m unittest discover -s tests_v2 -p "test_*.py" -v
+
+      - name: 回归测试（本地持仓 JS）
+        run: node tests_v2/test_portfolio.cjs
 
       - name: 抓取板块数据
         id: fetch
@@ -87,7 +90,11 @@ jobs:
               "## 板块量价雷达运行结果",
               f"- 数据完整: **{st.get('integrity', 'unknown')}**",
               f"- 数据日期: {st.get('data_date')}（按交易日历推定）",
-              f"- 行业覆盖: {st.get('sectors')} 个，可评分 {st.get('scored')} 个",
+              f"- 行业覆盖: {st.get('industry_count')} 个，可评分 {st.get('scored')} 个",
+              f"- 公开标的: {st.get('public_asset_count')} 个（本次获取 {st.get('public_assets_ok')}，"
+              f"滞后 {st.get('public_assets_stale')}，缓存 {st.get('public_assets_cached')}，"
+              f"缺失 {st.get('public_assets_missing')}）",
+              f"- 本地持仓: {'浏览器 localStorage，不上传' if st.get('portfolio_local') else '未启用'}",
               f"- 资金流状态: {st.get('flow_status')} / 广度状态: {st.get('breadth_status')}",
           ]
           for p in st.get("problems", []):
