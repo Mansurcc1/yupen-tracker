@@ -1,0 +1,23 @@
+[
+  {"kind":"index","code":"000688","name":"科创50"},
+  {"kind":"index","code":"000698","name":"科创100"},
+  {"kind":"index","code":"399006","name":"创业板指"},
+  {"kind":"index","code":"000905","name":"中证500"},
+  {"kind":"index","code":"000852","name":"中证1000"},
+  {"kind":"index","code":"932000","name":"中证2000"},
+  {"kind":"index","code":"000300","name":"沪深300"},
+  {"kind":"index","code":"000016","name":"上证50"},
+  {"kind":"index","code":"899050","name":"北证50"},
+  {"kind":"etf","code":"588000","name":"科创50ETF"},
+  {"kind":"etf","code":"159915","name":"创业板ETF"},
+  {"kind":"etf","code":"588100","name":"科创100ETF"},
+  {"kind":"etf","code":"159845","name":"中证1000ETF"},
+  {"kind":"etf","code":"510500","name":"中证500ETF"},
+  {"kind":"etf","code":"510300","name":"沪深300ETF"},
+  {"kind":"etf","code":"512400","name":"有色ETF"},
+  {"kind":"etf","code":"518880","name":"黄金ETF"},
+  {"kind":"etf","code":"512880","name":"证券ETF"},
+  {"kind":"etf","code":"159995","name":"芯片ETF"},
+  {"kind":"etf","code":"512480","name":"半导体ETF"},
+  {"kind":"etf","code":"515030","name":"新能源车ETF"}
+]
