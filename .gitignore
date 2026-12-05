@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+site/
+*.log
+portfolio.json
+portfolio*.json
+.env
+.env.*
