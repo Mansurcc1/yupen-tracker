@@ -6,6 +6,11 @@ on:
     # 注意：GitHub 定时任务不保证准点，通常延迟几分钟到几十分钟。
     - cron: '40 7 * * 1-5'
   workflow_dispatch:
+    inputs:
+      force_public:
+        description: "强制重抓宽基指数 / ETF（忽略目标交易日缓存；日常运行不需要）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,7 +55,15 @@ jobs:
       - name: 抓取板块数据
         id: fetch
         continue-on-error: true
-        run: python fetch.py --force-public
+        env:
+          FORCE_PUBLIC: ${{ inputs.force_public }}
+        run: |
+          # 默认不重复抓取：缓存已达目标交易日时按「已校验缓存」计入 ok，避免同日重复请求被限流。
+          if [ "$FORCE_PUBLIC" = "true" ]; then
+            python fetch.py --force-public
+          else
+            python fetch.py
+          fi
 
       - name: 生成页面
         id: build
