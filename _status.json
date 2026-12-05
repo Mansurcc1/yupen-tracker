@@ -1,0 +1,64 @@
+{
+ "expected": "2026-12-04",
+ "basis": "非交易日，取最近交易日",
+ "calendar": {
+  "source": "builtin",
+  "verified": true,
+  "coverage": "2024-01-01~2026-12-31",
+  "note": null
+ },
+ "started_at": "2026-12-05 18:18:57",
+ "trade_calendar": {
+  "dataset": "trade_calendar",
+  "attempts": 3,
+  "fetched_at": "2026-12-05 18:18:57",
+  "function": "calendar_trade_date_hist_sina",
+  "status": "ok",
+  "rows": 8797,
+  "data_date": "2026-12-31",
+  "error": null
+ },
+ "universe": {
+  "status": "ok",
+  "rows": 90
+ },
+ "histories": {
+  "dataset": "histories",
+  "ok": 0,
+  "skipped": 90,
+  "failed": 0,
+  "fail_sample": [],
+  "fetched_at": "2026-12-05 18:18:59",
+  "target_date": "2026-12-04"
+ },
+ "summary": {
+  "dataset": "summary",
+  "status": "ok",
+  "rows": 90,
+  "covered_today": 90,
+  "data_date": "2026-12-04",
+  "date_inferred": true,
+  "date_confidence": "high",
+  "date_basis": "交易日历+日线锚定(2026-12-04)",
+  "fetched_at": "2026-12-05 18:19:00"
+ },
+ "flow": {
+  "dataset": "flow",
+  "status": "ok",
+  "rows": 90,
+  "data_date": "2026-12-04",
+  "date_inferred": true,
+  "fetched_at": "2026-12-05 18:19:02",
+  "error": null
+ },
+ "coverage": {
+  "universe": 90,
+  "history_latest_date": "2026-12-04",
+  "history_at_latest": 90,
+  "history_ratio": 1.0
+ },
+ "integrity": "complete",
+ "problems": [],
+ "expected_trade_date": "2026-12-04",
+ "generated_at": "2026-12-05 18:19:03"
+}
