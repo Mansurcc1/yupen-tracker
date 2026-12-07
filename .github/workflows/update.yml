@@ -105,7 +105,7 @@ jobs:
               print("health.json 读取失败:", e)
           lines = [
               "## 板块量价雷达运行结果",
-              f"- 数据完整: **{st.get('integrity', 'unknown')}**",
+              f"- 数据状态: **{st.get('status') or st.get('integrity', 'unknown')}**",
               f"- 数据日期: {st.get('data_date')}（按交易日历推定）",
               f"- 行业覆盖: {st.get('industry_count')} 个，可评分 {st.get('scored')} 个",
               f"- 公开标的: {st.get('public_asset_count')} 个（本次获取 {st.get('public_assets_ok')}，"
@@ -116,12 +116,20 @@ jobs:
           ]
           for p in st.get("problems", []):
               lines.append(f"- 问题: {p}")
+          for p in st.get("stale_notes", []):
+              lines.append(f"- 可预期 stale: {p}")
           lines.append(f"- fetch 步骤: {os.environ.get('FETCH_OUTCOME', 'unknown')}")
           summary = "\n".join(lines)
           print(summary)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write(summary + "\n")
-          sys.exit(0 if st.get("ok") and os.environ.get("FETCH_OUTCOME") == "success" else 1)
+          # 数据源当日 K 线尚未更新属可预期 stale：按上一有效快照发布，不判失败。
+          state = st.get("status") or st.get("integrity")
+          ok = (bool(st.get("ok")) and state in ("complete", "stale")
+                and os.environ.get("FETCH_OUTCOME") == "success")
+          if state == "stale":
+              print("数据源尚未更新：按上一有效快照发布，本日不评分（可预期结果，不判失败）")
+          sys.exit(0 if ok else 1)
           PY
         env:
           FETCH_OUTCOME: ${{ steps.fetch.outcome }}
