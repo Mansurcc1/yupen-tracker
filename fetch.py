@@ -28,6 +28,8 @@ RETRIES = 3           # 有限重试
 BACKOFF = 2.0         # 退避基数
 CIRCUIT_FAILS = 4     # 同一接口连续失败阈值
 CIRCUIT_COOLDOWN = 90 # 断开后冷却（秒）
+HIST_RETRY_ROUNDS = 6 # 日线未到期望交易日时的重试轮数
+HIST_RETRY_WAIT = 300 # 每轮重试等待（秒）；6 轮 ≈ 30 分钟
 
 STATUS_PATH = os.path.join(DATA, "_status.json")
 UNIVERSE_PATH = os.path.join(DATA, "_universe.json")
@@ -302,6 +304,11 @@ def evaluate_status(status, target, names):
     total = len(names)
     hist_ratio = (at_latest / total) if total else 0.0
     problems = []
+    # 关键校验：日线最新交易日必须等于期望交易日。
+    # 只统计“覆盖多少个板块”会把「90 个板块全部停在上一交易日」误判为 complete，
+    # 进而让 fetch 以退出码 0 结束，问题被推迟到 build 阶段才暴露（全部板块无法评分）。
+    if latest is None or str(latest) != str(target):
+        problems.append(f"日线最新交易日 {latest} ≠ 期望 {target}（数据源当日 K 线尚未更新）")
     if hist_ratio < 0.95:
         problems.append(f"日线最新交易日{latest}覆盖 {at_latest}/{total}")
     s = status.get("summary") or {}
@@ -408,6 +415,24 @@ def main():
     status["histories"] = fetch_histories(target)
     anchor, at_latest, have = _history_latest(target, names)
     print(f"日线锚定: 最新 {anchor}, 覆盖 {at_latest}/{have}", flush=True)
+
+    # 同花顺行业指数当日 K 线在收盘后并非立刻可用：若最新交易日仍早于期望交易日，
+    # 说明源尚未更新，而不是抓取成功。按轮次等待重试，避免把滞后数据当成当日数据。
+    if anchor != target:
+        retry_log = []
+        for rnd in range(1, HIST_RETRY_ROUNDS + 1):
+            print(f"日线最新 {anchor} ≠ 期望 {target}；第 {rnd}/{HIST_RETRY_ROUNDS} 轮，"
+                  f"{HIST_RETRY_WAIT}s 后重试", flush=True)
+            time.sleep(HIST_RETRY_WAIT)
+            r = fetch_histories(target)
+            retry_log.append({"round": rnd, "ok": r["ok"], "skipped": r["skipped"],
+                              "failed": r["failed"]})
+            anchor, at_latest, have = _history_latest(target, names)
+            print(f"  第 {rnd} 轮后日线最新 {anchor}, 覆盖 {at_latest}/{have}", flush=True)
+            if anchor == target:
+                break
+        status["histories"]["retry"] = retry_log
+    status["histories"]["anchor"] = str(anchor) if anchor else None
 
     try:
         status["summary"] = fetch_summary(target, names, anchor)
