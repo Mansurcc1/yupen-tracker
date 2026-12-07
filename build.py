@@ -392,6 +392,9 @@ def main():
     flow, flow_meta = load_flow(ds)
     breadth, breadth_meta = load_breadth(ds)
     status_file = _read_json(os.path.join(DATA, "_status.json"), {}) or {}
+    # 期望交易日（fetch 写入）。数据源当日 K 线未更新时 ds < expected，属可预期 stale。
+    expected = str(status_file.get("expected_trade_date") or "")
+    stale_source = bool(expected and ds < expected)
 
     # ---- 采集池成交额（仅限采集到的板块，不是全市场）----
     amt_panel = pd.DataFrame({
@@ -442,7 +445,8 @@ def main():
             rows.append(base)
             continue
 
-        base["data_status"] = "当日" if info["last_date"] == ds else "日期滞后"
+        base["data_status"] = ("日期滞后" if stale_source else
+                               ("当日" if info["last_date"] == ds else "日期滞后"))
         parts = dict(info["dims"])
 
         # ---- 资金：来源定义的行业净流（不是机构身份证明）----
@@ -489,7 +493,10 @@ def main():
         st = base["trend_state"]
         if score is None:
             base["advice"] = "数据不足"
-            if not base["status_note"]:
+            if stale_source:
+                base["status_note"] = (f"数据源当日 K 线尚未更新：按 {ds} 上一有效快照展示，"
+                                       "资金/广度未对齐本日，暂不评分（不补假数据）")
+            elif not base["status_note"]:
                 base["status_note"] = "数据不完整，综合评分不可用"
         elif label in RISK_LABELS:
             base["advice"] = "回避"
@@ -544,14 +551,22 @@ def main():
     bits.append(f"{yes}/{len(rows)} 个行业站上 20 日线")
     if amed_atr is not None:
         bits.append(f"波动中位分位 {amed_atr:.0f}%")
-    if missing_rows:
+    if missing_rows and stale_source:
+        bits.append(f"数据源尚未更新（期望 {expected}），按 {ds} 快照展示，"
+                    f"{len(missing_rows)} 个行业本日不评分")
+    elif missing_rows:
         bits.append(f"{len(missing_rows)} 个行业评分不可用")
     summary = " ・ ".join(bits)
 
     integrity_problems = list(status_file.get("problems") or [])
-    if missing_rows:
+    stale_notes = list(status_file.get("stale_notes") or [])
+    if missing_rows and not stale_source:
         integrity_problems.append(f"{len(missing_rows)} 个行业综合评分不可用")
-    integrity = "complete" if not integrity_problems else "incomplete"
+    if stale_source:
+        stale_notes.append(f"日线最新交易日 {ds} ≠ 期望 {expected}（数据源当日 K 线尚未更新）")
+        stale_notes.append(f"按 {ds} 上一有效快照展示；{len(missing_rows)} 个行业本日不评分，未使用假数据")
+    integrity = ("incomplete" if integrity_problems else
+                 ("stale" if stale_notes else "complete"))
 
     # ---- 数据来源披露：缓存 ≠ 本轮网络采集 ----
     hs = status_file.get("histories") or {}
@@ -583,7 +598,10 @@ def main():
         "generated": cal.now_sh().strftime("%Y-%m-%d %H:%M"),
         "summary": summary,
         "integrity": integrity,
+        "stale": integrity == "stale",
+        "expected_date": expected or None,
         "problems": integrity_problems[:6],
+        "stale_notes": stale_notes[:6],
         "coverage": {"pool": len(rows), "scored": len(scored),
                      "amt_pool": pool_size,
                      "flow": flow_meta, "breadth": breadth_meta},
@@ -611,7 +629,9 @@ def main():
         "version": "v2-merged",
         "v2": True,
         "generated_at": cal.now_sh().strftime("%Y-%m-%dT%H:%M:%S+08:00"),
-        "ok": integrity == "complete",
+        "ok": integrity in ("complete", "stale"),
+        "status": integrity,
+        "stale": integrity == "stale",
         "integrity": integrity,
         "data_date": ds,
         "data_date_inferred": True,
@@ -631,6 +651,8 @@ def main():
         "flow_status": flow_meta["status"],
         "breadth_status": breadth_meta["status"],
         "problems": integrity_problems[:6],
+        "stale_notes": stale_notes[:6],
+        "expected_date": expected or None,
     }
     with open(HEALTH + ".tmp", "w", encoding="utf-8") as f:
         json.dump(health, f, ensure_ascii=False, indent=1)
@@ -640,7 +662,9 @@ def main():
     print(summary)
     from collections import Counter
     print(dict(Counter(r["advice"] for r in rows)))
-    if integrity_problems:
+    if integrity == "stale":
+        print("数据源尚未更新（可预期 stale）：", stale_notes[:6])
+    elif integrity_problems:
         print("数据不完整：", integrity_problems[:6])
     return 0
 
@@ -885,6 +909,13 @@ $('src').textContent = '数据来源：日线 ' + D.sources.history +
 const ig = $('integ');
 if (D.integrity === 'complete') {
   ig.className = 'badge b-ok'; ig.textContent = '数据完整';
+} else if (D.integrity === 'stale') {
+  ig.className = 'badge b-warn'; ig.textContent = '数据源未更新（按上一交易日快照）';
+  $('notice').className = 'notice show';
+  $('notice').textContent = '数据源当日 K 线尚未更新：' +
+    ((D.stale_notes && D.stale_notes.length) ? D.stale_notes.join('；') : '按上一有效快照展示') +
+    '。趋势、量价、位置按上一交易日快照如实展示；资金/广度未对齐本日，所以本日不给综合评分，'
+    + '也不给「重点配置 / 可参与」，不用假数据补今天。';
 } else {
   ig.className = 'badge b-warn'; ig.textContent = '数据不完整';
   $('notice').className = 'notice show';

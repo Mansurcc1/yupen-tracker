@@ -304,27 +304,39 @@ def evaluate_status(status, target, names):
     total = len(names)
     hist_ratio = (at_latest / total) if total else 0.0
     problems = []
-    # 关键校验：日线最新交易日必须等于期望交易日。
-    # 只统计“覆盖多少个板块”会把「90 个板块全部停在上一交易日」误判为 complete，
-    # 进而让 fetch 以退出码 0 结束，问题被推迟到 build 阶段才暴露（全部板块无法评分）。
-    if latest is None or str(latest) != str(target):
-        problems.append(f"日线最新交易日 {latest} ≠ 期望 {target}（数据源当日 K 线尚未更新）")
+    stale_notes = []
+    expected = str(target)
+    # 数据源当日 K 线未滚动（latest < expected）属可预期 stale：不算失败，也不补假数据。
+    source_lag = bool(latest is not None and str(latest) < expected)
+    if latest is None:
+        problems.append("日线缓存为空")
+    elif str(latest) > expected:
+        problems.append(f"日线最新交易日 {latest} 晚于期望 {expected}")
     if hist_ratio < 0.95:
         problems.append(f"日线最新交易日{latest}覆盖 {at_latest}/{total}")
     s = status.get("summary") or {}
     if s.get("covered_today", 0) < total * 0.95:
-        problems.append(f"快照当日覆盖 {s.get('covered_today', 0)}/{total}")
+        (stale_notes if source_lag else problems).append(
+            f"快照覆盖 {s.get('covered_today', 0)}/{total}")
     f = status.get("flow") or {}
-    if f.get("status") not in ("ok", "partial") or f.get("data_date") != str(target):
-        problems.append("资金流未取到当日数据")
+    if f.get("status") not in ("ok", "partial"):
+        problems.append("资金流抓取失败")
+    elif str(f.get("data_date")) != (str(latest) if source_lag else expected):
+        (stale_notes if source_lag else problems).append(
+            f"资金流日期 {f.get('data_date')} 与分析日未对齐")
+    if source_lag:
+        stale_notes.insert(0, f"日线最新交易日 {latest} ≠ 期望 {expected}"
+                             "（数据源当日 K 线尚未更新）")
     status["coverage"] = {
         "universe": total,
         "history_latest_date": str(latest) if latest else None,
         "history_at_latest": at_latest,
         "history_ratio": round(hist_ratio, 3),
     }
-    status["integrity"] = "complete" if not problems else "incomplete"
+    status["integrity"] = ("incomplete" if problems else
+                           ("stale" if stale_notes else "complete"))
     status["problems"] = problems
+    status["stale_notes"] = stale_notes
     status["expected_trade_date"] = str(target)
     status["generated_at"] = sh_now_str()
     return status
@@ -456,8 +468,8 @@ def main():
         {k: (v.get("status") if isinstance(v, dict) else v) for k, v in status.items()
          if k in ("histories", "summary", "flow")}, ensure_ascii=False))
     print("完整性:", status["integrity"], status["problems"])
-    # 退出码：数据不完整 -> 2（工作流据此标红，但页面仍可构建）
-    return 0 if status["integrity"] == "complete" else 2
+    # 退出码：只有真实缺陷才 2；数据源尚未更新（stale）是可预期结果，按 0 退出。
+    return 0 if status["integrity"] in ("complete", "stale") else 2
 
 
 if __name__ == "__main__":
